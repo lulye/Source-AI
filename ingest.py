@@ -1,7 +1,6 @@
 """Ingest everything in `documents/` into the vector store + BM25 index.
 
-Run this once at the start, and again whenever you add/remove documents.
-The Streamlit app calls this automatically when files change.
+Enriched with 6 Custom Scalar Research Metadata Signals.
 """
 import uuid
 import argparse
@@ -12,6 +11,7 @@ from src.embedder import Embedder
 from src.vector_store import VectorStore
 from src.bm25_store import BM25Store
 from src.manifest import current_state, save_manifest
+from src.enrichment import MetadataEnricher
 
 
 def ingest(reset: bool = True, log=print, embed_device: str = None) -> int:
@@ -19,7 +19,7 @@ def ingest(reset: bool = True, log=print, embed_device: str = None) -> int:
     embed_device = embed_device or config.INGEST_EMBED_DEVICE
 
     log("=" * 60)
-    log("RAG Ingestion")
+    log("Metadata-Aware RAG Ingestion Layer")
     log("=" * 60)
 
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -28,7 +28,7 @@ def ingest(reset: bool = True, log=print, embed_device: str = None) -> int:
 
     # 1. Parse + chunk
     log(f"\n[1/5] Loading documents from `{config.DOCUMENTS_DIR}` ...")
-    chunks = load_documents_from_directory(
+    raw_chunks = load_documents_from_directory(
         config.DOCUMENTS_DIR,
         max_chars=config.CHUNK_MAX_CHARS,
         new_after=config.CHUNK_NEW_AFTER,
@@ -36,10 +36,15 @@ def ingest(reset: bool = True, log=print, embed_device: str = None) -> int:
         combine_under=config.COMBINE_UNDER_N_CHARS,
         log=log,
     )
-    if not chunks:
+    if not raw_chunks:
         log("No content found. Drop files into the documents/ folder and re-run.")
         return 0
-    log(f"Total chunks: {len(chunks)}")
+
+    # Execute Metadata Enrichment Layer
+    log(f"\n[*] Enriching {len(raw_chunks)} chunks with statistical & layout metadata signals...")
+    enricher = MetadataEnricher(raw_chunks)
+    chunks = enricher.enrich_all()
+    log(f"Total chunks successfully enriched: {len(chunks)}")
 
     ids = [str(uuid.uuid4()) for _ in chunks]
     texts = [c["text"] for c in chunks]
@@ -52,7 +57,7 @@ def ingest(reset: bool = True, log=print, embed_device: str = None) -> int:
     log(f"Embedded {len(embeddings)} chunks on {embedder.device}")
 
     # 3. Vector store
-    log(f"\n[3/5] Building vector store at {config.CHROMA_DIR} ...")
+    log(f"\n[3/5] Building metadata-aware vector store at {config.CHROMA_DIR} ...")
     vs = VectorStore(config.CHROMA_DIR, config.COLLECTION_NAME)
     if reset:
         vs.reset()
